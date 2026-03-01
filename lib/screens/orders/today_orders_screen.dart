@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import '../../constants/app_constants.dart';
 import '../../services/supabase_service.dart';
+import '../../services/zone_service.dart';
+
+import 'package:shared_preferences/shared_preferences.dart';
 
 class TodayOrdersScreen extends StatefulWidget {
   const TodayOrdersScreen({super.key});
@@ -15,11 +18,27 @@ class _TodayOrdersScreenState extends State<TodayOrdersScreen> {
   List<dynamic> _todayStats = [];
   Map<String, dynamic> _summaryData = {};
   bool _isLoading = true;
+  String? _selectedZoneId;
 
   @override
   void initState() {
     super.initState();
     _loadTodayOrdersData();
+
+    // Listen to zone changes
+    ZoneService.selectedZoneNotifier.addListener(_onZoneChanged);
+  }
+
+  void _onZoneChanged() async {
+    final prefs = await SharedPreferences.getInstance();
+    _selectedZoneId = prefs.getString('selected_zone_id');
+    _loadTodayOrdersData();
+  }
+
+  @override
+  void dispose() {
+    ZoneService.selectedZoneNotifier.removeListener(_onZoneChanged);
+    super.dispose();
   }
 
   Future<void> _loadTodayOrdersData() async {
@@ -28,7 +47,30 @@ class _TodayOrdersScreenState extends State<TodayOrdersScreen> {
         _isLoading = true;
       });
 
-      final dashboardData = await _supabaseService.getDashboardStats();
+      final prefs = await SharedPreferences.getInstance();
+      final zoneService = ZoneService();
+      final isSuperAdmin = await zoneService.isSuperAdmin();
+
+      if (isSuperAdmin) {
+        _selectedZoneId = prefs.getString('selected_zone_id');
+      } else {
+        final adminZones = await zoneService.getAdminZones();
+        if (adminZones.isNotEmpty) {
+          final savedZoneId = prefs.getString('selected_zone_id');
+          final isValidZone = adminZones.any((z) => z.id == savedZoneId);
+
+          if (isValidZone && savedZoneId != null) {
+            _selectedZoneId = savedZoneId;
+          } else {
+            _selectedZoneId = adminZones.first.id;
+            await prefs.setString('selected_zone_id', _selectedZoneId!);
+          }
+        }
+      }
+
+      final dashboardData = await _supabaseService.getDashboardStats(
+        zoneId: _selectedZoneId,
+      );
       final todayStats = dashboardData['todayStats'] is List<dynamic>
           ? dashboardData['todayStats'] as List<dynamic>
           : <dynamic>[];
@@ -138,6 +180,8 @@ class _TodayOrdersScreenState extends State<TodayOrdersScreen> {
             icon: const Icon(Icons.refresh),
             tooltip: 'รีเฟรชข้อมูล',
           ),
+          const SizedBox(width: 8),
+          const SizedBox(width: 8),
         ],
       ),
       body: _isLoading

@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:fl_chart/fl_chart.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../../services/supabase_service.dart';
+import '../../services/zone_service.dart';
 import '../../widgets/pagination_widget.dart';
 
 class DailySalesReportScreen extends StatefulWidget {
@@ -17,6 +19,9 @@ class _DailySalesReportScreenState extends State<DailySalesReportScreen> {
   List<Map<String, dynamic>> _allDailySales = [];
   bool _isLoading = true;
 
+  // Zone filter
+  String? _selectedZoneId;
+
   // Pagination variables
   int _currentPage = 1;
   int _itemsPerPage = 10;
@@ -26,6 +31,19 @@ class _DailySalesReportScreenState extends State<DailySalesReportScreen> {
   void initState() {
     super.initState();
     _loadDailySalesData();
+    ZoneService.selectedZoneNotifier.addListener(_onZoneChanged);
+  }
+
+  void _onZoneChanged() async {
+    final prefs = await SharedPreferences.getInstance();
+    _selectedZoneId = prefs.getString('selected_zone_id');
+    _loadDailySalesData();
+  }
+
+  @override
+  void dispose() {
+    ZoneService.selectedZoneNotifier.removeListener(_onZoneChanged);
+    super.dispose();
   }
 
   Future<void> _loadDailySalesData() async {
@@ -34,13 +52,16 @@ class _DailySalesReportScreenState extends State<DailySalesReportScreen> {
         _isLoading = true;
       });
 
-      final response = await _supabaseService.client
-          .from('daily_sales_report')
-          .select('*')
-          .order('sale_date', ascending: false);
+      // อ่านโซนที่เลือกจาก sidebar
+      final prefs = await SharedPreferences.getInstance();
+      _selectedZoneId = prefs.getString('selected_zone_id');
+
+      final result = await _supabaseService.getDailySalesReport(
+        zoneId: _selectedZoneId,
+      );
 
       setState(() {
-        _allDailySales = List<Map<String, dynamic>>.from(response);
+        _allDailySales = result['data'] ?? [];
         _updatePaginatedData();
         _isLoading = false;
       });

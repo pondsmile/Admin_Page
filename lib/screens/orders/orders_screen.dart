@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 import '../../constants/app_constants.dart';
 import '../../services/supabase_service.dart';
 import '../../services/pagination_service.dart';
+import '../../services/zone_service.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../../widgets/pagination_widget.dart';
 
 class OrdersScreen extends StatefulWidget {
@@ -27,6 +29,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
   // State ที่ไม่ต้อง rebuild เมื่อเปลี่ยน
   String _selectedStatus = 'pending';
   String _searchQuery = '';
+  String? _selectedZoneId; // null = All Zones for Super Admin
 
   // Pagination variables
   int _currentPage = 1;
@@ -44,6 +47,19 @@ class _OrdersScreenState extends State<OrdersScreen> {
   void initState() {
     super.initState();
     _loadOrders();
+
+    // Listen to zone changes
+    ZoneService.selectedZoneNotifier.addListener(_onZoneChanged);
+  }
+
+  void _onZoneChanged() async {
+    final prefs = await SharedPreferences.getInstance();
+    _selectedZoneId = prefs.getString('selected_zone_id');
+
+    setState(() {
+      _currentPage = 1; // Reset to first page when zone changes
+    });
+    _loadOrders();
   }
 
   @override
@@ -53,6 +69,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
     _ordersNotifier.dispose();
     _isLoadingNotifier.dispose();
     _totalItemsNotifier.dispose();
+    ZoneService.selectedZoneNotifier.removeListener(_onZoneChanged);
     super.dispose();
   }
 
@@ -61,18 +78,43 @@ class _OrdersScreenState extends State<OrdersScreen> {
       // อัปเดต loading state โดยไม่ rebuild ทั้งหน้า
       _isLoadingNotifier.value = true;
 
+      final prefs = await SharedPreferences.getInstance();
+      final zoneService = ZoneService();
+      final isSuperAdmin = await zoneService.isSuperAdmin();
+
+      if (isSuperAdmin) {
+        // Super Admin: can use any zone or null (all zones)
+        _selectedZoneId = prefs.getString('selected_zone_id');
+      } else {
+        // Regular Admin: ALWAYS use assigned zone
+        final adminZones = await zoneService.getAdminZones();
+        if (adminZones.isNotEmpty) {
+          final savedZoneId = prefs.getString('selected_zone_id');
+          final isValidZone = adminZones.any((z) => z.id == savedZoneId);
+
+          if (isValidZone && savedZoneId != null) {
+            _selectedZoneId = savedZoneId;
+          } else {
+            _selectedZoneId = adminZones.first.id;
+            await prefs.setString('selected_zone_id', _selectedZoneId!);
+          }
+        }
+      }
+
       // ดึงข้อมูลพร้อม filter และ pagination จากฐานข้อมูล
       final orders = await _supabaseService.getOrders(
         page: _currentPage,
         itemsPerPage: _itemsPerPage,
         status: _selectedStatus,
         searchQuery: _searchQuery,
+        zoneId: _selectedZoneId,
       );
 
       // นับจำนวนทั้งหมดที่ผ่าน filter
       final totalCount = await _supabaseService.getOrdersCount(
         status: _selectedStatus,
         searchQuery: _searchQuery,
+        zoneId: _selectedZoneId,
       );
 
       // อัปเดตข้อมูลโดยไม่ rebuild ทั้งหน้า
@@ -246,6 +288,10 @@ class _OrdersScreenState extends State<OrdersScreen> {
         ),
         Row(
           children: [
+            // Zone Selector
+            // Zone Selector Removed
+            const SizedBox(width: 12),
+            const SizedBox(width: 12),
             IconButton(
               onPressed: _loadOrders,
               icon: Icon(Icons.refresh_rounded, color: _primaryColor),

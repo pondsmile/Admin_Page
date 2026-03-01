@@ -217,10 +217,9 @@ class SupabaseService {
   Future<List<Map<String, dynamic>>> getStores({
     int? page,
     int? itemsPerPage,
+    String? zoneId,
   }) async {
-    var query = _client
-        .from('stores')
-        .select('''
+    dynamic query = _client.from('stores').select('''
           *,
           users!stores_owner_id_fkey(
             id,
@@ -228,9 +227,20 @@ class SupabaseService {
             email,
             phone,
             line_id
+          ),
+          zones!stores_zone_id_fkey(
+            id,
+            name,
+            code
           )
-        ''')
-        .order('created_at', ascending: false);
+        ''');
+
+    // กรองตามโซน (สำหรับ zone-based admin)
+    if (zoneId != null) {
+      query = query.eq('zone_id', zoneId);
+    }
+
+    query = query.order('created_at', ascending: false);
 
     if (page != null && itemsPerPage != null) {
       final offset = (page - 1) * itemsPerPage;
@@ -283,8 +293,37 @@ class SupabaseService {
     int? itemsPerPage,
     String? status,
     String? searchQuery,
+    String? zoneId,
   }) async {
-    PostgrestFilterBuilder query = _client.from('orders').select('''
+    // Construct the select string dynamically to handle !inner join
+    String storeSelect;
+
+    if (zoneId != null) {
+      // Use !inner to ensure we filter by the store's zone (inner join)
+      storeSelect = '''
+          stores!orders_store_id_fkey!inner(
+            id,
+            name,
+            phone,
+            email,
+            zone_id
+          )
+      ''';
+    } else {
+      // Use standard join (left join) when not filtering by zone
+      storeSelect = '''
+          stores!orders_store_id_fkey(
+            id,
+            name,
+            phone,
+            email,
+            zone_id
+          )
+      ''';
+    }
+
+    String selectString =
+        '''
           *,
           users!orders_customer_id_fkey(
             full_name,
@@ -292,12 +331,7 @@ class SupabaseService {
             email,
             line_id
           ),
-          stores!orders_store_id_fkey(
-            id,
-            name,
-            phone,
-            email
-          ),
+          $storeSelect,
           rider_profile_view!orders_rider_id_fkey(
             rider_id,
             full_name,
@@ -321,7 +355,14 @@ class SupabaseService {
             valid_from,
             valid_until
           )
-        ''');
+    ''';
+
+    PostgrestFilterBuilder query = _client.from('orders').select(selectString);
+
+    // กรองตามโซน (สำหรับ zone-based admin)
+    if (zoneId != null) {
+      query = query.eq('stores.zone_id', zoneId);
+    }
 
     // กรองตามสถานะ
     if (status != null && status != 'all') {
@@ -351,60 +392,73 @@ class SupabaseService {
       orderedQuery = orderedQuery.range(offset, offset + itemsPerPage - 1);
     }
 
-    final response = await orderedQuery;
-    final orders = List<Map<String, dynamic>>.from(response);
+    try {
+      final response = await orderedQuery;
 
-    // กรองข้อมูลที่ join มาในฝั่ง client สำหรับ search query
-    // เพราะ Supabase ไม่สามารถค้นหาใน nested relations ได้โดยตรง
-    if (searchQuery != null && searchQuery.isNotEmpty) {
-      final filteredOrders = orders.where((order) {
-        final searchLower = searchQuery.toLowerCase();
-        return order['id'].toString().toLowerCase().contains(searchLower) ||
-            order['order_number'].toString().toLowerCase().contains(
-              searchLower,
-            ) ||
-            (order['users']?['full_name'] ?? '')
-                .toString()
-                .toLowerCase()
-                .contains(searchLower) ||
-            (order['users']?['email'] ?? '').toString().toLowerCase().contains(
-              searchLower,
-            ) ||
-            (order['stores']?['name'] ?? '').toString().toLowerCase().contains(
-              searchLower,
-            ) ||
-            (order['rider_profile_view']?['full_name'] ?? '')
-                .toString()
-                .toLowerCase()
-                .contains(searchLower) ||
-            (order['special_instructions'] ?? '')
-                .toString()
-                .toLowerCase()
-                .contains(searchLower) ||
-            (order['discount_codes']?['code'] ?? '')
-                .toString()
-                .toLowerCase()
-                .contains(searchLower) ||
-            (order['discount_codes']?['description'] ?? '')
-                .toString()
-                .toLowerCase()
-                .contains(searchLower);
-      }).toList();
+      final orders = List<Map<String, dynamic>>.from(response);
 
-      return filteredOrders;
+      // กรองข้อมูลที่ join มาในฝั่ง client สำหรับ search query
+      // เพราะ Supabase ไม่สามารถค้นหาใน nested relations ได้โดยตรง
+      if (searchQuery != null && searchQuery.isNotEmpty) {
+        final filteredOrders = orders.where((order) {
+          final searchLower = searchQuery.toLowerCase();
+          return order['id'].toString().toLowerCase().contains(searchLower) ||
+              order['order_number'].toString().toLowerCase().contains(
+                searchLower,
+              ) ||
+              (order['users']?['full_name'] ?? '')
+                  .toString()
+                  .toLowerCase()
+                  .contains(searchLower) ||
+              (order['users']?['email'] ?? '')
+                  .toString()
+                  .toLowerCase()
+                  .contains(searchLower) ||
+              (order['stores']?['name'] ?? '')
+                  .toString()
+                  .toLowerCase()
+                  .contains(searchLower) ||
+              (order['rider_profile_view']?['full_name'] ?? '')
+                  .toString()
+                  .toLowerCase()
+                  .contains(searchLower) ||
+              (order['special_instructions'] ?? '')
+                  .toString()
+                  .toLowerCase()
+                  .contains(searchLower) ||
+              (order['discount_codes']?['code'] ?? '')
+                  .toString()
+                  .toLowerCase()
+                  .contains(searchLower) ||
+              (order['discount_codes']?['description'] ?? '')
+                  .toString()
+                  .toLowerCase()
+                  .contains(searchLower);
+        }).toList();
+
+        return filteredOrders;
+      }
+
+      return orders;
+    } catch (e) {
+      rethrow;
     }
-
-    return orders;
   }
 
   Future<List<Map<String, dynamic>>> getRiders({
     int? page,
     int? itemsPerPage,
+    String? zoneId,
   }) async {
-    var query = _client
-        .from('rider_profile_view')
-        .select()
-        .order('created_at', ascending: false);
+    dynamic query = _client.from('rider_profile_view').select();
+
+    // กรองตามโซน (สำหรับ zone-based admin)
+    // Note: rider_profile_view should include zone_id from riders table
+    if (zoneId != null) {
+      query = query.eq('zone_id', zoneId);
+    }
+
+    query = query.order('created_at', ascending: false);
 
     if (page != null && itemsPerPage != null) {
       final offset = (page - 1) * itemsPerPage;
@@ -460,6 +514,47 @@ class SupabaseService {
     } catch (e) {
       print('Error fetching available riders: $e');
       return [];
+    }
+  }
+
+  Future<int> getOrdersCount({
+    String? status,
+    String? searchQuery,
+    String? zoneId,
+  }) async {
+    try {
+      String selectQuery = 'id';
+      if (zoneId != null) {
+        // use inner join to filter by store zone
+        selectQuery = 'id, stores!inner(zone_id)';
+      }
+
+      PostgrestFilterBuilder query = _client.from('orders').select(selectQuery);
+
+      // กรองตามโซน
+      if (zoneId != null) {
+        query = query.eq('stores.zone_id', zoneId);
+      }
+
+      // กรองตามสถานะ
+      if (status != null && status != 'all') {
+        query = query.eq('status', status);
+      }
+
+      // กรองตาม search query (เฉพาะคอลัมน์ใน orders table)
+      if (searchQuery != null && searchQuery.isNotEmpty) {
+        // id เป็น uuid type ไม่สามารถใช้ ilike ได้
+        // ค้นหาเฉพาะ order_number และ special_instructions
+        query = query.or(
+          'order_number.ilike.%$searchQuery%,special_instructions.ilike.%$searchQuery%',
+        );
+      }
+
+      final response = await query.count(CountOption.exact);
+      return response.count;
+    } catch (e) {
+      print('Error counting orders: $e');
+      return 0;
     }
   }
 
@@ -1164,6 +1259,274 @@ class SupabaseService {
     }
   }
 
+  // Rider Zone Management Methods
+
+  /// Get all zones assigned to a specific rider
+  Future<List<Map<String, dynamic>>> getRiderZones(String riderId) async {
+    try {
+      final response = await _client
+          .from('rider_zones')
+          .select('''
+            id,
+            rider_id,
+            zone_id,
+            is_primary,
+            created_at,
+            zones!rider_zones_zone_id_fkey(
+              id,
+              name,
+              code,
+              province,
+              district,
+              is_active
+            )
+          ''')
+          .eq('rider_id', riderId)
+          .order('is_primary', ascending: false)
+          .order('created_at', ascending: true);
+
+      return List<Map<String, dynamic>>.from(response);
+    } catch (e) {
+      print('Error fetching rider zones: $e');
+      return [];
+    }
+  }
+
+  /// Assign a zone to a rider
+  Future<void> assignZoneToRider(
+    String riderId,
+    String zoneId, {
+    bool isPrimary = false,
+  }) async {
+    try {
+      // Check if assignment already exists
+      final existing = await _client
+          .from('rider_zones')
+          .select()
+          .eq('rider_id', riderId)
+          .eq('zone_id', zoneId)
+          .maybeSingle();
+
+      if (existing != null) {
+        // If already exists, just update is_primary if needed
+        if (isPrimary && !existing['is_primary']) {
+          await updateRiderPrimaryZone(riderId, zoneId);
+        }
+        return;
+      }
+
+      // If setting as primary, unset other primary zones first
+      if (isPrimary) {
+        await _client
+            .from('rider_zones')
+            .update({'is_primary': false})
+            .eq('rider_id', riderId);
+      }
+
+      // Insert new zone assignment
+      await _client.from('rider_zones').insert({
+        'rider_id': riderId,
+        'zone_id': zoneId,
+        'is_primary': isPrimary,
+      });
+
+      // IMPORTANT: Also update the legacy zone_id column in riders table
+      // This ensures backward compatibility with existing queries that use riders.zone_id
+      if (isPrimary) {
+        await _client
+            .from('riders')
+            .update({
+              'zone_id': zoneId,
+              'updated_at': DateTime.now().toIso8601String(),
+            })
+            .eq('id', riderId);
+      }
+
+      // Get rider and zone names for logging
+      final riderData = await _client
+          .from('rider_profile_view')
+          .select('full_name')
+          .eq('rider_id', riderId)
+          .maybeSingle();
+
+      final zoneData = await _client
+          .from('zones')
+          .select('name')
+          .eq('id', zoneId)
+          .maybeSingle();
+
+      final riderName = riderData?['full_name'] ?? riderId;
+      final zoneName = zoneData?['name'] ?? zoneId;
+
+      // Log activity
+      await _logActivity(
+        actionType: 'rider',
+        actionSubtype: 'assign_zone',
+        targetTable: 'rider_zones',
+        targetId: riderId,
+        targetName: riderName,
+        newValues: {'zone_id': zoneId, 'is_primary': isPrimary},
+        actionDetails:
+            'Assigned zone $zoneName to rider $riderName${isPrimary ? ' (primary)' : ''}',
+      );
+    } catch (e) {
+      await _logActivity(
+        actionType: 'rider',
+        actionSubtype: 'assign_zone',
+        targetTable: 'rider_zones',
+        targetId: riderId,
+        actionDetails: 'Failed to assign zone to rider',
+        success: false,
+        errorMessage: e.toString(),
+      );
+      rethrow;
+    }
+  }
+
+  /// Remove a zone from a rider
+  Future<void> removeZoneFromRider(String riderId, String zoneId) async {
+    try {
+      // Get zone info before deletion for logging
+      final zoneData = await _client
+          .from('zones')
+          .select('name')
+          .eq('id', zoneId)
+          .maybeSingle();
+
+      final riderData = await _client
+          .from('rider_profile_view')
+          .select('full_name')
+          .eq('rider_id', riderId)
+          .maybeSingle();
+
+      final zoneName = zoneData?['name'] ?? zoneId;
+      final riderName = riderData?['full_name'] ?? riderId;
+
+      // Delete the zone assignment
+      await _client
+          .from('rider_zones')
+          .delete()
+          .eq('rider_id', riderId)
+          .eq('zone_id', zoneId);
+
+      // IMPORTANT: Also update the legacy zone_id column in riders table
+      // Check if there are any remaining zones for this rider
+      final remainingZones = await _client
+          .from('rider_zones')
+          .select('zone_id, is_primary')
+          .eq('rider_id', riderId)
+          .order('is_primary', ascending: false)
+          .limit(1);
+
+      if (remainingZones.isEmpty) {
+        // No zones left, set zone_id to null
+        await _client
+            .from('riders')
+            .update({
+              'zone_id': null,
+              'updated_at': DateTime.now().toIso8601String(),
+            })
+            .eq('id', riderId);
+      } else {
+        // Set zone_id to the first remaining zone (preferably primary)
+        await _client
+            .from('riders')
+            .update({
+              'zone_id': remainingZones.first['zone_id'],
+              'updated_at': DateTime.now().toIso8601String(),
+            })
+            .eq('id', riderId);
+      }
+
+      // Log activity
+      await _logActivity(
+        actionType: 'rider',
+        actionSubtype: 'remove_zone',
+        targetTable: 'rider_zones',
+        targetId: riderId,
+        targetName: riderName,
+        oldValues: {'zone_id': zoneId},
+        actionDetails: 'Removed zone $zoneName from rider $riderName',
+      );
+    } catch (e) {
+      await _logActivity(
+        actionType: 'rider',
+        actionSubtype: 'remove_zone',
+        targetTable: 'rider_zones',
+        targetId: riderId,
+        actionDetails: 'Failed to remove zone from rider',
+        success: false,
+        errorMessage: e.toString(),
+      );
+      rethrow;
+    }
+  }
+
+  /// Update which zone is primary for a rider
+  Future<void> updateRiderPrimaryZone(String riderId, String zoneId) async {
+    try {
+      // First, unset all primary zones for this rider
+      await _client
+          .from('rider_zones')
+          .update({'is_primary': false})
+          .eq('rider_id', riderId);
+
+      // Then set the specified zone as primary
+      await _client
+          .from('rider_zones')
+          .update({'is_primary': true})
+          .eq('rider_id', riderId)
+          .eq('zone_id', zoneId);
+
+      // IMPORTANT: Also update the legacy zone_id column in riders table
+      await _client
+          .from('riders')
+          .update({
+            'zone_id': zoneId,
+            'updated_at': DateTime.now().toIso8601String(),
+          })
+          .eq('id', riderId);
+
+      // Get names for logging
+      final riderData = await _client
+          .from('rider_profile_view')
+          .select('full_name')
+          .eq('rider_id', riderId)
+          .maybeSingle();
+
+      final zoneData = await _client
+          .from('zones')
+          .select('name')
+          .eq('id', zoneId)
+          .maybeSingle();
+
+      final riderName = riderData?['full_name'] ?? riderId;
+      final zoneName = zoneData?['name'] ?? zoneId;
+
+      // Log activity
+      await _logActivity(
+        actionType: 'rider',
+        actionSubtype: 'update_primary_zone',
+        targetTable: 'rider_zones',
+        targetId: riderId,
+        targetName: riderName,
+        newValues: {'primary_zone_id': zoneId},
+        actionDetails: 'Set $zoneName as primary zone for rider $riderName',
+      );
+    } catch (e) {
+      await _logActivity(
+        actionType: 'rider',
+        actionSubtype: 'update_primary_zone',
+        targetTable: 'rider_zones',
+        targetId: riderId,
+        actionDetails: 'Failed to update primary zone for rider',
+        success: false,
+        errorMessage: e.toString(),
+      );
+      rethrow;
+    }
+  }
+
   // Logging methods
 
   /// Central logging method for admin activities
@@ -1416,29 +1779,33 @@ class SupabaseService {
     }
   }
 
-  Future<int> getOrdersCount({String? status, String? searchQuery}) async {
+  // --- Admin Management Methods ---
+
+  /// Fetch all users with admin role
+  Future<List<Map<String, dynamic>>> getAdmins() async {
     try {
-      PostgrestFilterBuilder query = _client.from('orders').select('id');
-
-      // กรองตามสถานะ
-      if (status != null && status != 'all') {
-        query = query.eq('status', status);
-      }
-
-      // กรองตาม search query (เฉพาะคอลัมน์ใน orders table)
-      if (searchQuery != null && searchQuery.isNotEmpty) {
-        // id เป็น uuid type ไม่สามารถใช้ ilike ได้
-        // ค้นหาเฉพาะ order_number และ special_instructions
-        query = query.or(
-          'order_number.ilike.%$searchQuery%,special_instructions.ilike.%$searchQuery%',
-        );
-      }
-
-      final response = await query.count(CountOption.exact);
-      return response.count;
+      final response = await _client
+          .from('users')
+          .select()
+          .eq('role', 'admin')
+          .order('created_at', ascending: false);
+      return List<Map<String, dynamic>>.from(response);
     } catch (e) {
-      print('Error counting orders: $e');
-      return 0;
+      print('Error fetching admins: $e');
+      return [];
+    }
+  }
+
+  /// Toggle Super Admin status
+  Future<void> updateAdminSuperStatus(String userId, bool isSuperAdmin) async {
+    try {
+      await _client
+          .from('users')
+          .update({'is_super_admin': isSuperAdmin})
+          .eq('id', userId);
+    } catch (e) {
+      print('Error updating admin status: $e');
+      rethrow;
     }
   }
 
@@ -1465,163 +1832,68 @@ class SupabaseService {
     return 0;
   }
 
-  // หาช่วง 7 วันล่าสุดที่มีข้อมูลจริง
-  Future<DateTime> _getLast7DaysWithData() async {
-    try {
-      // ดึงวันที่ที่มีข้อมูลจาก daily_sales_report
-      final response = await _client
-          .from('daily_sales_report')
-          .select('sale_date')
-          .order('sale_date', ascending: false)
-          .limit(7);
-
-      if (response.isNotEmpty) {
-        // หาวันที่เก่าที่สุดจาก 7 วันที่มีข้อมูล
-        final dates = response
-            .map(
-              (item) =>
-                  DateTime.tryParse(item['sale_date']?.toString() ?? '') ??
-                  DateTime(1900),
-            )
-            .toList();
-
-        // เรียงตามวันที่และหาวันที่เก่าที่สุด
-        dates.sort((a, b) => a.compareTo(b));
-        final oldestDate = dates.first;
-
-        //   print('Found 7 days with data, oldest date: $oldestDate');
-        return oldestDate;
-      } else {
-        // ถ้าไม่มีข้อมูล ให้ใช้ 7 วันที่แล้ว
-        final fallbackDate = DateTime.now().subtract(const Duration(days: 7));
-        print('No data found, using fallback date: $fallbackDate');
-        return fallbackDate;
-      }
-    } catch (e) {
-      print('Error getting last 7 days with data: $e');
-      // ถ้าเกิด error ให้ใช้ 7 วันที่แล้ว
-      return DateTime.now().subtract(const Duration(days: 7));
-    }
-  }
-
   // Dashboard Statistics methods with period support
   Future<Map<String, dynamic>> getDashboardStats({
     String? period,
     DateTime? startDate,
     DateTime? endDate,
+    String? zoneId,
   }) async {
     try {
-      // ดึงข้อมูลจาก system_sales_summary view - มีแค่ 1 record
-      final salesSummaryResponse = await _client
-          .from('system_sales_summary')
-          .select()
-          .limit(1)
-          .maybeSingle();
-      final salesSummary = salesSummaryResponse ?? <String, dynamic>{};
+      // 1. Sales Summary (using RPC for zone support)
+      final summaryResponse = await _client.rpc(
+        'get_dashboard_summary_v2',
+        params: {'filter_zone_id': zoneId},
+      );
+      final salesSummary = summaryResponse as Map<String, dynamic>;
 
-      // ดึงข้อมูลจาก order_status_statistics_today view
-      final todayStatsResponse = await _client
-          .from('order_status_statistics_today')
+      // 2. Daily Sales (using RPC)
+      final dailySalesResponse = await _client.rpc(
+        'get_daily_sales_stats_v2',
+        params: {'filter_zone_id': zoneId},
+      );
+      final dailySales = List<Map<String, dynamic>>.from(dailySalesResponse);
+
+      // 3. Monthly Sales (using RPC)
+      final monthlySalesResponse = await _client.rpc(
+        'get_monthly_sales_stats_v2',
+        params: {'filter_zone_id': zoneId},
+      );
+      final monthlySales = List<Map<String, dynamic>>.from(
+        monthlySalesResponse,
+      );
+
+      // 4. Yearly Sales (using RPC)
+      final yearlySalesResponse = await _client.rpc(
+        'get_yearly_sales_stats_v2',
+        params: {'filter_zone_id': zoneId},
+      );
+      final yearlySales = List<Map<String, dynamic>>.from(yearlySalesResponse);
+
+      // 5. Today Stats (using View)
+      var todayStatsQuery = _client
+          .from('order_status_statistics_today_zone')
           .select();
 
-      // คำนวณช่วงเวลาตาม period
-      DateTime calculatedStartDate;
-      DateTime calculatedEndDate = DateTime.now();
-
-      if (startDate != null && endDate != null) {
-        // ใช้ช่วงวันที่ที่ผู้ใช้เลือก
-        calculatedStartDate = startDate;
-        calculatedEndDate = endDate;
-      } else if (period == '7days') {
-        // สำหรับ 7 วัน ให้หาช่วง 7 วันที่มีข้อมูลจริง
-        calculatedStartDate = await _getLast7DaysWithData();
-      } else if (period == '1month') {
-        calculatedStartDate = DateTime.now().subtract(const Duration(days: 30));
-      } else {
-        calculatedStartDate = await _getLast7DaysWithData(); // default
+      if (zoneId != null) {
+        todayStatsQuery = todayStatsQuery.eq('zone_id', zoneId);
       }
 
-      final weeklyRangeStart = calculatedStartDate.subtract(
-        const Duration(days: 6),
-      );
-      final monthlyRangeStart = DateTime(
-        calculatedStartDate.year,
-        calculatedStartDate.month,
-        1,
-      );
-      final yearlyRangeStart = DateTime(calculatedStartDate.year, 1, 1);
-
-      // ดึงข้อมูลจาก order_status_statistics_daily view
-      final dailyStatsResponse = await _client
-          .from('order_status_statistics_daily')
-          .select()
-          .gte(
-            'order_date',
-            calculatedStartDate.toIso8601String().split('T')[0],
-          )
-          .lte('order_date', calculatedEndDate.toIso8601String().split('T')[0])
-          .order('order_date', ascending: false);
-
-      // ดึงข้อมูลจาก weekly_sales_report view - กรองตามช่วงวันที่ที่เลือก
-      final weeklySalesResponse = await _client
-          .from('weekly_sales_report')
-          .select()
-          .gte('week_start', weeklyRangeStart.toIso8601String().split('T')[0])
-          .order('week_start', ascending: false);
-
-      // ดึงข้อมูลจาก monthly_sales_report view - กรองตามช่วงวันที่ที่เลือก
-      final monthlySalesResponse = await _client
-          .from('monthly_sales_report')
-          .select()
-          .gte('month_start', monthlyRangeStart.toIso8601String().split('T')[0])
-          .order('month_start', ascending: false);
-
-      //  print('Weekly Sales Data: $weeklySalesResponse');
-      //  print('Monthly Sales Data: $monthlySalesResponse');
-
-      // ดึงข้อมูลจาก yearly_sales_report view - กรองตามช่วงวันที่ที่เลือก
-      final yearlySalesResponse = await _client
-          .from('yearly_sales_report')
-          .select()
-          .gte('year', yearlyRangeStart.year)
-          .order('year', ascending: false);
-
-      //  print('Yearly Sales Data: $yearlySalesResponse');
-      //  print('Yearly Sales Count: ${yearlySalesResponse.length}');
-
-      // ดึงข้อมูลจาก daily_sales_report view
-      final dailySalesResponse = await _client
-          .from('daily_sales_report')
-          .select()
-          .gte('sale_date', calculatedStartDate.toIso8601String().split('T')[0])
-          .order('sale_date', ascending: false)
-          .limit(30);
-
-      //  print('Daily Sales Data: $dailySalesResponse');
-      //  print('Daily Sales Count: ${dailySalesResponse.length}');
-
-      // ดึงข้อมูลสินค้าขายดีตามช่วงเวลา - เอาทุกร้านค้า
-      final topProductsResponse = await _client
-          .from('top_products_report')
-          .select()
-          .gte('sale_date', calculatedStartDate.toIso8601String().split('T')[0])
-          .order('total_revenue', ascending: false)
-          .limit(50);
+      final todayStatsResponse = await todayStatsQuery;
+      final todayStats = List<Map<String, dynamic>>.from(todayStatsResponse);
 
       return {
         'salesSummary': salesSummary,
-        'todayStats': todayStatsResponse,
-        'dailyStats': dailyStatsResponse,
-        'weeklySales': weeklySalesResponse,
-        'monthlySales': monthlySalesResponse,
-        'yearlySales': yearlySalesResponse,
-        'dailySales': dailySalesResponse,
-        'topProducts': topProductsResponse,
+        'dailySales': dailySales,
+        'monthlySales': monthlySales, // New field for chart
+        'yearlySales': yearlySales,
+        'todayStats': todayStats,
+        'weeklySales': [], // Can derive or add RPC later
       };
     } catch (e) {
-      print('Error fetching dashboard stats: $e');
+      print('Error getting dashboard stats: $e');
       return {
-        'salesSummary': <String, dynamic>{},
+        'salesSummary': {},
         'todayStats': [],
         'dailyStats': [],
         'weeklySales': [],
@@ -2276,16 +2548,43 @@ class SupabaseService {
   }
 
   // Report methods with pagination
+  Future<Map<String, dynamic>> getDailySalesReport({String? zoneId}) async {
+    try {
+      // ใช้ view ที่มี zone_id
+      dynamic query = _client.from('daily_sales_report_with_zone').select('*');
+
+      // Filter by zone if specified
+      if (zoneId != null) {
+        query = query.eq('zone_id', zoneId);
+      }
+
+      final allData = await query.order('sale_date', ascending: false);
+
+      return {
+        'data': List<Map<String, dynamic>>.from(allData),
+        'total': allData.length,
+      };
+    } catch (e) {
+      print('Error fetching daily sales report: $e');
+      return {'data': [], 'total': 0};
+    }
+  }
+
   Future<Map<String, dynamic>> getWeeklySalesReport({
     int? page,
     int? itemsPerPage,
+    String? zoneId,
   }) async {
     try {
-      // ดึงข้อมูลทั้งหมดก่อนเพื่อนับจำนวน
-      final allData = await _client
-          .from('weekly_sales_report')
-          .select('*')
-          .order('week_start', ascending: false);
+      // ดึงข้อมูลทั้งหมดก่อนเพื่อนับจำนวน - ใช้ view ที่มี zone_id
+      dynamic query = _client.from('weekly_sales_report_with_zone').select('*');
+
+      // Filter by zone if specified
+      if (zoneId != null) {
+        query = query.eq('zone_id', zoneId);
+      }
+
+      final allData = await query.order('week_start', ascending: false);
       final total = allData.length;
 
       // ถ้ามี pagination ให้ดึงเฉพาะส่วนที่ต้องการ
@@ -2384,13 +2683,20 @@ class SupabaseService {
   Future<Map<String, dynamic>> getMonthlySalesReport({
     int? page,
     int? itemsPerPage,
+    String? zoneId,
   }) async {
     try {
-      // ดึงข้อมูลทั้งหมดก่อนเพื่อนับจำนวน
-      final allData = await _client
-          .from('monthly_sales_report')
-          .select('*')
-          .order('month_start', ascending: false);
+      // ดึงข้อมูลทั้งหมดก่อนเพื่อนับจำนวน - ใช้ view ที่มี zone_id
+      dynamic query = _client
+          .from('monthly_sales_report_with_zone')
+          .select('*');
+
+      // Filter by zone if specified
+      if (zoneId != null) {
+        query = query.eq('zone_id', zoneId);
+      }
+
+      final allData = await query.order('month_start', ascending: false);
       final total = allData.length;
 
       // ถ้ามี pagination ให้ดึงเฉพาะส่วนที่ต้องการ
@@ -2413,13 +2719,18 @@ class SupabaseService {
   Future<Map<String, dynamic>> getYearlySalesReport({
     int? page,
     int? itemsPerPage,
+    String? zoneId,
   }) async {
     try {
-      // ดึงข้อมูลทั้งหมดก่อนเพื่อนับจำนวน
-      final allData = await _client
-          .from('yearly_sales_report')
-          .select('*')
-          .order('year', ascending: false);
+      // ดึงข้อมูลทั้งหมดก่อนเพื่อนับจำนวน - ใช้ view ที่มี zone_id
+      dynamic query = _client.from('yearly_sales_report_with_zone').select('*');
+
+      // Filter by zone if specified
+      if (zoneId != null) {
+        query = query.eq('zone_id', zoneId);
+      }
+
+      final allData = await query.order('year', ascending: false);
       final total = allData.length;
 
       // ถ้ามี pagination ให้ดึงเฉพาะส่วนที่ต้องการ
@@ -2443,13 +2754,21 @@ class SupabaseService {
     int? page,
     int? itemsPerPage,
     String? date,
+    String? zoneId,
   }) async {
     try {
-      // ดึงข้อมูลทั้งหมดก่อนเพื่อนับจำนวน
-      dynamic allDataQuery = _client.from('top_products_report').select('*');
+      // ดึงข้อมูลทั้งหมดก่อนเพื่อนับจำนวน - ใช้ view ที่มี zone_id
+      dynamic allDataQuery = _client
+          .from('top_products_report_with_zone')
+          .select('*');
 
       if (date != null) {
         allDataQuery = allDataQuery.eq('sale_date', date);
+      }
+
+      // Filter by zone if specified
+      if (zoneId != null) {
+        allDataQuery = allDataQuery.eq('zone_id', zoneId);
       }
 
       final allData = await allDataQuery.order(

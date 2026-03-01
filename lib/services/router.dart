@@ -4,6 +4,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import '../constants/routes.dart';
 import 'auth_bloc.dart';
 import 'supabase_service.dart';
+import 'zone_service.dart';
 import 'theme_cubit.dart';
 import '../screens/auth/login_screen.dart';
 import '../screens/dashboard/dashboard_screen.dart';
@@ -13,6 +14,7 @@ import '../screens/orders/orders_screen.dart';
 import '../screens/orders/preorders_screen.dart';
 import '../screens/riders/riders_screen.dart';
 import '../screens/riders/rider_locations_screen.dart';
+import '../screens/riders/rider_zone_management_screen.dart';
 
 import '../screens/users/users_screen.dart';
 import '../screens/users/user_order_summary_screen.dart';
@@ -21,6 +23,8 @@ import '../screens/notifications/notifications_screen.dart';
 import '../screens/settings/settings_screen.dart';
 import '../screens/settings/profile_settings_screen.dart';
 import '../screens/admin/add_admin_screen.dart';
+import '../screens/admin/admin_management_screen.dart';
+import '../widgets/zone_selector_widget.dart';
 import '../screens/delivery_fees/delivery_fees_screen.dart';
 import '../screens/delivery_fees/delivery_fee_edit_screen.dart';
 import '../models/delivery_fee_setting.dart';
@@ -54,6 +58,8 @@ import '../screens/reviews/reviews_screen.dart';
 import '../screens/reviews/store_review_stats_screen.dart';
 import '../screens/riders/rider_review_stats_screen.dart';
 import '../screens/monitoring/server_monitor_screen.dart';
+import '../screens/zones/zone_management_screen.dart';
+import '../screens/zones/zone_form_screen.dart';
 
 class AppRouter {
   static GoRouter getRouter(BuildContext context) {
@@ -135,6 +141,10 @@ class AppRouter {
               path: AppRoutes.riderLocations,
               builder: (context, state) => const RiderLocationsScreen(),
             ),
+            GoRoute(
+              path: AppRoutes.riderZoneManagement,
+              builder: (context, state) => const RiderZoneManagementScreen(),
+            ),
 
             // Users
             GoRoute(
@@ -172,6 +182,10 @@ class AppRouter {
             GoRoute(
               path: AppRoutes.addAdmin,
               builder: (context, state) => const AddAdminScreen(),
+            ),
+            GoRoute(
+              path: '/admin/management',
+              builder: (context, state) => const AdminManagementScreen(),
             ),
 
             // Delivery Fees
@@ -363,6 +377,19 @@ class AppRouter {
               path: AppRoutes.serverMonitor,
               builder: (context, state) => const ServerMonitorScreen(),
             ),
+
+            // Zone Routes
+            GoRoute(
+              path: AppRoutes.zoneManagement,
+              builder: (context, state) => const ZoneManagementScreen(),
+            ),
+            GoRoute(
+              path: AppRoutes.zoneForm,
+              builder: (context, state) {
+                final zone = state.extra as Map<String, dynamic>?;
+                return ZoneFormScreen(zone: zone);
+              },
+            ),
           ],
         ),
       ],
@@ -386,6 +413,8 @@ class _ScaffoldWithNavigationState extends State<ScaffoldWithNavigation>
   bool _isExtended = false;
   String? _cachedUserId;
   Future<String?>? _avatarFuture;
+  bool _isSuperAdmin = false;
+  String? _selectedZoneId;
 
   @override
   void initState() {
@@ -398,6 +427,25 @@ class _ScaffoldWithNavigationState extends State<ScaffoldWithNavigation>
       CurvedAnimation(parent: _animationController, curve: Curves.easeInOut),
     );
     _animationController.forward();
+    _loadSuperAdminStatus();
+  }
+
+  Future<void> _loadSuperAdminStatus() async {
+    try {
+      final isSuperAdmin = await ZoneService().isSuperAdmin();
+      if (mounted) {
+        setState(() {
+          _isSuperAdmin = isSuperAdmin;
+        });
+      }
+    } catch (e) {
+      // If error, default to false (not Super Admin)
+      if (mounted) {
+        setState(() {
+          _isSuperAdmin = false;
+        });
+      }
+    }
   }
 
   @override
@@ -498,6 +546,9 @@ class _ScaffoldWithNavigationState extends State<ScaffoldWithNavigation>
         children: [
           // Logo Section
           _buildLogoSection(),
+
+          // Zone Display Section (Selector for Super Admin, Text for others)
+          _buildZoneSelectorSection(),
 
           // Navigation Items
           Expanded(child: _buildNavigationItems(selectedIndex)),
@@ -673,6 +724,26 @@ class _ScaffoldWithNavigationState extends State<ScaffoldWithNavigation>
     );
   }
 
+  Widget _buildZoneSelectorSection() {
+    if (!_isExtended) {
+      return const SizedBox.shrink();
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      child: ZoneSelectorWidget(
+        initialZoneId: _selectedZoneId,
+        onZoneChanged: (zoneId) {
+          setState(() {
+            _selectedZoneId = zoneId;
+          });
+          // Note: Screens now listen to ZoneService.selectedZoneNotifier
+          // and automatically reload data when zone changes
+        },
+      ),
+    );
+  }
+
   Widget _buildNavigationItems(int selectedIndex) {
     final navigationCategories = [
       {
@@ -777,6 +848,13 @@ class _ScaffoldWithNavigationState extends State<ScaffoldWithNavigation>
             'route': AppRoutes.riderReviewStats,
             'index': 25,
           },
+          {
+            'icon': Icons.map_outlined,
+            'label': 'จัดการโซนไรเดอร์',
+            'route': AppRoutes.riderZoneManagement,
+            'index': 30,
+            'superAdminOnly': true,
+          },
         ],
       },
       {
@@ -846,18 +924,21 @@ class _ScaffoldWithNavigationState extends State<ScaffoldWithNavigation>
             'label': 'ผู้ใช้',
             'route': AppRoutes.users,
             'index': 6,
+            'superAdminOnly': true,
           },
           {
             'icon': Icons.insights_rounded,
             'label': 'สรุปยอดผู้ใช้',
             'route': AppRoutes.userOrderSummary,
             'index': 7,
+            'superAdminOnly': true,
           },
           {
             'icon': Icons.stars_rounded,
             'label': 'จำนวนสะสมแต้ม',
             'route': AppRoutes.usersPointBalances,
-            'index': 23,
+            'index': 8,
+            'superAdminOnly': true,
           },
         ],
       },
@@ -869,6 +950,7 @@ class _ScaffoldWithNavigationState extends State<ScaffoldWithNavigation>
             'label': 'Server Monitor',
             'route': AppRoutes.serverMonitor,
             'index': 28,
+            'superAdminOnly': true,
           },
           {
             'icon': Icons.notifications_rounded,
@@ -881,6 +963,20 @@ class _ScaffoldWithNavigationState extends State<ScaffoldWithNavigation>
             'label': 'เพิ่มแอดมิน',
             'route': AppRoutes.addAdmin,
             'index': 9,
+          },
+          {
+            'icon': Icons.manage_accounts_rounded,
+            'label': 'จัดการแอดมิน',
+            'route': AppRoutes.adminManagement,
+            'index': 29,
+            'superAdminOnly': true,
+          },
+          {
+            'icon': Icons.map_rounded,
+            'label': 'จัดการโซน',
+            'route': AppRoutes.zoneManagement,
+            'index': 31,
+            'superAdminOnly': true,
           },
           {
             'icon': Icons.settings_rounded,
@@ -943,19 +1039,31 @@ class _ScaffoldWithNavigationState extends State<ScaffoldWithNavigation>
                 ),
               ),
             // Category Items
-            ...items.map((item) {
-              final itemIndex = item['index'] as int;
-              final isSelected = selectedIndex == itemIndex;
-              final hasBadge = item['badgeCount'] == true;
+            ...items
+                .where((item) {
+                  // Filter out Super Admin only items if user is not Super Admin
+                  final superAdminOnly = item['superAdminOnly'] == true;
+                  if (!superAdminOnly) return true;
 
-              return _buildNavigationItem(
-                icon: item['icon'] as IconData,
-                label: item['label'] as String,
-                isSelected: isSelected,
-                onTap: () => _navigateToDestination(context, itemIndex),
-                badgeCount: hasBadge ? _getAvailableJobsCountFuture() : null,
-              );
-            }).toList(),
+                  // Check if user is Super Admin (loaded in initState)
+                  return _isSuperAdmin;
+                })
+                .map((item) {
+                  final itemIndex = item['index'] as int;
+                  final isSelected = selectedIndex == itemIndex;
+                  final hasBadge = item['badgeCount'] == true;
+
+                  return _buildNavigationItem(
+                    icon: item['icon'] as IconData,
+                    label: item['label'] as String,
+                    isSelected: isSelected,
+                    onTap: () => _navigateToDestination(context, itemIndex),
+                    badgeCount: hasBadge
+                        ? _getAvailableJobsCountFuture()
+                        : null,
+                  );
+                })
+                .toList(),
           ],
         );
       },
@@ -1314,49 +1422,53 @@ class _ScaffoldWithNavigationState extends State<ScaffoldWithNavigation>
           ),
           Row(
             children: [
-              // Server Monitor Button
-              Tooltip(
-                message: 'ตรวจสอบเซิร์ฟเวอร์',
-                child: InkWell(
-                  onTap: () {
-                    context.go(AppRoutes.serverMonitor);
-                  },
-                  borderRadius: BorderRadius.circular(8),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 8,
-                    ),
-                    decoration: BoxDecoration(
-                      color: Theme.of(
-                        context,
-                      ).colorScheme.surfaceVariant.withOpacity(0.5),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          Icons.monitor_heart_rounded,
-                          color: Theme.of(context).colorScheme.onSurfaceVariant,
-                          size: 20,
-                        ),
-                        const SizedBox(width: 8),
-                        Text(
-                          'ตรวจสอบเซิร์ฟเวอร์',
-                          style: TextStyle(
+              // Server Monitor Button (Super Admin Only)
+              if (_isSuperAdmin) ...[
+                Tooltip(
+                  message: 'ตรวจสอบเซิร์ฟเวอร์',
+                  child: InkWell(
+                    onTap: () {
+                      context.go(AppRoutes.serverMonitor);
+                    },
+                    borderRadius: BorderRadius.circular(8),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Theme.of(
+                          context,
+                        ).colorScheme.surfaceVariant.withOpacity(0.5),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.monitor_heart_rounded,
                             color: Theme.of(
                               context,
                             ).colorScheme.onSurfaceVariant,
-                            fontSize: 14,
+                            size: 20,
                           ),
-                        ),
-                      ],
+                          const SizedBox(width: 8),
+                          Text(
+                            'ตรวจสอบเซิร์ฟเวอร์',
+                            style: TextStyle(
+                              color: Theme.of(
+                                context,
+                              ).colorScheme.onSurfaceVariant,
+                              fontSize: 14,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
-              ),
-              const SizedBox(width: 12),
+                const SizedBox(width: 12),
+              ],
               // Theme Toggle Button
               BlocBuilder<ThemeCubit, ThemeMode>(
                 builder: (context, themeMode) {
@@ -1455,6 +1567,8 @@ class _ScaffoldWithNavigationState extends State<ScaffoldWithNavigation>
         return 'จัดการพรีออเดอร์';
       case AppRoutes.riders:
         return 'จัดการไรเดอร์';
+      case AppRoutes.riderZoneManagement:
+        return 'จัดการโซนไรเดอร์';
 
       case AppRoutes.users:
         return 'จัดการผู้ใช้';
@@ -1537,6 +1651,8 @@ class _ScaffoldWithNavigationState extends State<ScaffoldWithNavigation>
         return 23;
       case AppRoutes.riderReviewStats:
         return 25;
+      case AppRoutes.riderZoneManagement:
+        return 30;
       case AppRoutes.notifications:
         return 26;
       case AppRoutes.serverMonitor:
@@ -1660,6 +1776,15 @@ class _ScaffoldWithNavigationState extends State<ScaffoldWithNavigation>
         break;
       case 25:
         context.go(AppRoutes.riderReviewStats);
+        break;
+      case 29:
+        context.go(AppRoutes.adminManagement);
+        break;
+      case 30:
+        context.go(AppRoutes.riderZoneManagement);
+        break;
+      case 31:
+        context.go(AppRoutes.zoneManagement);
         break;
     }
   }

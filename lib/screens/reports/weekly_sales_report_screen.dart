@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:fl_chart/fl_chart.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../../constants/app_constants.dart';
 import '../../services/supabase_service.dart';
+import '../../services/zone_service.dart';
 import '../../widgets/pagination_widget.dart';
 
 class WeeklySalesReportScreen extends StatefulWidget {
@@ -23,11 +25,25 @@ class _WeeklySalesReportScreenState extends State<WeeklySalesReportScreen> {
   int _itemsPerPage = 20;
   int _totalItems = 0;
   int _totalPages = 0;
+  String? _selectedZoneId;
 
   @override
   void initState() {
     super.initState();
     _loadWeeklySalesData();
+    ZoneService.selectedZoneNotifier.addListener(_onZoneChanged);
+  }
+
+  void _onZoneChanged() async {
+    final prefs = await SharedPreferences.getInstance();
+    _selectedZoneId = prefs.getString('selected_zone_id');
+    _loadWeeklySalesData();
+  }
+
+  @override
+  void dispose() {
+    ZoneService.selectedZoneNotifier.removeListener(_onZoneChanged);
+    super.dispose();
   }
 
   Future<void> _loadWeeklySalesData() async {
@@ -36,8 +52,13 @@ class _WeeklySalesReportScreenState extends State<WeeklySalesReportScreen> {
         _isLoading = true;
       });
 
-      // ดึงข้อมูลทั้งหมดมาเก็บไว้
-      final result = await _supabaseService.getWeeklySalesReport();
+      // อ่านโซนที่เลือกจาก sidebar
+      final prefs = await SharedPreferences.getInstance();
+      _selectedZoneId = prefs.getString('selected_zone_id');
+
+      final result = await _supabaseService.getWeeklySalesReport(
+        zoneId: _selectedZoneId,
+      );
 
       setState(() {
         _allWeeklySales = result['data'] ?? [];

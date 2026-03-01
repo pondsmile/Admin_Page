@@ -3,6 +3,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'dart:developer' as developer;
 import '../../constants/app_constants.dart';
 import '../../services/supabase_service.dart';
+import '../../services/zone_service.dart';
 
 class AddAdminScreen extends StatefulWidget {
   const AddAdminScreen({super.key});
@@ -18,7 +19,52 @@ class _AddAdminScreenState extends State<AddAdminScreen> {
   final _passwordController = TextEditingController();
   bool _obscurePassword = true;
   bool _isLoading = false;
+  bool _isSuperAdmin = false;
   final Color _primaryColor = const Color(0xFF0BC514);
+
+  List<Zone> _availableZones = [];
+  List<String> _selectedZoneIds = [];
+  bool _loadingZones = true;
+  bool _currentUserIsSuperAdmin = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _checkCurrentUserStatus();
+    _loadZones();
+  }
+
+  Future<void> _checkCurrentUserStatus() async {
+    try {
+      final zoneService = ZoneService();
+      final isSuperAdmin = await zoneService.isSuperAdmin();
+      setState(() {
+        _currentUserIsSuperAdmin = isSuperAdmin;
+      });
+    } catch (e) {
+      developer.log('Error checking user status: $e', name: 'AddAdminScreen');
+    }
+  }
+
+  Future<void> _loadZones() async {
+    try {
+      final zoneService = ZoneService();
+      // If current user is Super Admin, load all zones
+      // Otherwise, load only their assigned zones
+      final zones = _currentUserIsSuperAdmin
+          ? await zoneService.getAllZones()
+          : await zoneService.getAdminZones();
+      setState(() {
+        _availableZones = zones;
+        _loadingZones = false;
+      });
+    } catch (e) {
+      developer.log('Error loading zones: $e', name: 'AddAdminScreen');
+      setState(() {
+        _loadingZones = false;
+      });
+    }
+  }
 
   @override
   void dispose() {
@@ -30,6 +76,17 @@ class _AddAdminScreenState extends State<AddAdminScreen> {
 
   Future<void> _addAdmin() async {
     if (!_formKey.currentState!.validate()) return;
+
+    // Validate zone selection for non-super admins
+    if (!_isSuperAdmin && _selectedZoneIds.isEmpty) {
+      final message = _currentUserIsSuperAdmin
+          ? 'กรุณาเลือกโซนอย่างน้อย 1 โซน หรือตั้งเป็น Super Admin'
+          : 'กรุณาเลือกโซนอย่างน้อย 1 โซน';
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(message), backgroundColor: Colors.orange),
+      );
+      return;
+    }
 
     setState(() {
       _isLoading = true;
@@ -56,10 +113,31 @@ class _AddAdminScreenState extends State<AddAdminScreen> {
       final result = response as Map<String, dynamic>;
 
       if (result['success'] == true) {
+        final userId = result['user_id'] as String;
+
         developer.log(
-          'AddAdminScreen: Admin user created successfully',
+          'AddAdminScreen: Admin user created successfully with ID: $userId',
           name: 'AddAdminScreen',
         );
+
+        // Set Super Admin status if checked
+        if (_isSuperAdmin) {
+          await supabaseService.updateAdminSuperStatus(userId, true);
+          developer.log(
+            'AddAdminScreen: Set as Super Admin',
+            name: 'AddAdminScreen',
+          );
+        } else {
+          // Assign zones for non-super admins
+          final zoneService = ZoneService();
+          for (final zoneId in _selectedZoneIds) {
+            await zoneService.assignZoneToAdmin(userId, zoneId);
+          }
+          developer.log(
+            'AddAdminScreen: Assigned ${_selectedZoneIds.length} zones',
+            name: 'AddAdminScreen',
+          );
+        }
 
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -74,6 +152,10 @@ class _AddAdminScreenState extends State<AddAdminScreen> {
           _emailController.clear();
           _nameController.clear();
           _passwordController.clear();
+          setState(() {
+            _selectedZoneIds.clear();
+            _isSuperAdmin = false;
+          });
         }
       } else {
         throw Exception(result['message'] ?? 'Failed to create admin user');
@@ -209,6 +291,20 @@ class _AddAdminScreenState extends State<AddAdminScreen> {
               _buildPasswordField(),
               const SizedBox(height: 24),
 
+              // Super Admin Toggle (only for Super Admins)
+              if (_currentUserIsSuperAdmin) _buildSuperAdminToggle(),
+              if (_currentUserIsSuperAdmin) const SizedBox(height: 16),
+
+              // Zone Selection
+              // For Super Admins: show only if not Super Admin toggle is off
+              // For Regular Admins: always show (they can only add admins for their zones)
+              if (_currentUserIsSuperAdmin && !_isSuperAdmin ||
+                  !_currentUserIsSuperAdmin)
+                _buildZoneSelection(),
+              if (_currentUserIsSuperAdmin && !_isSuperAdmin ||
+                  !_currentUserIsSuperAdmin)
+                const SizedBox(height: 24),
+
               // ปุ่มเพิ่มแอดมิน
               _buildSubmitButton(),
             ],
@@ -299,6 +395,139 @@ class _AddAdminScreenState extends State<AddAdminScreen> {
           }
           return null;
         },
+      ),
+    );
+  }
+
+  Widget _buildSuperAdminToggle() {
+    return Container(
+      decoration: BoxDecoration(
+        color: Theme.of(
+          context,
+        ).colorScheme.surfaceVariant.withValues(alpha: 0.3),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: _primaryColor.withValues(alpha: 0.2)),
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      child: Row(
+        children: [
+          Icon(Icons.admin_panel_settings_rounded, color: _primaryColor),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Super Admin',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w600,
+                    color: Theme.of(context).colorScheme.onSurface,
+                  ),
+                ),
+                Text(
+                  'สามารถเข้าถึงทุกโซนและจัดการแอดมินอื่นได้',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Switch(
+            value: _isSuperAdmin,
+            onChanged: (value) {
+              setState(() {
+                _isSuperAdmin = value;
+                if (value) {
+                  _selectedZoneIds.clear();
+                }
+              });
+            },
+            activeColor: _primaryColor,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildZoneSelection() {
+    if (_loadingZones) {
+      return const Center(child: CircularProgressIndicator());
+    }
+
+    return Container(
+      decoration: BoxDecoration(
+        color: Theme.of(
+          context,
+        ).colorScheme.surfaceVariant.withValues(alpha: 0.3),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: _primaryColor.withValues(alpha: 0.2)),
+      ),
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.location_on_rounded, color: _primaryColor, size: 20),
+              const SizedBox(width: 8),
+              Text(
+                _currentUserIsSuperAdmin
+                    ? 'เลือกโซนที่ดูแล'
+                    : 'เลือกโซนที่ดูแล (เฉพาะโซนของคุณ)',
+                style: TextStyle(
+                  fontWeight: FontWeight.w600,
+                  color: Theme.of(context).colorScheme.onSurface,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: _availableZones.map((zone) {
+              final isSelected = _selectedZoneIds.contains(zone.id);
+              return FilterChip(
+                label: Text(zone.name),
+                selected: isSelected,
+                onSelected: (selected) {
+                  setState(() {
+                    if (selected) {
+                      _selectedZoneIds.add(zone.id);
+                    } else {
+                      _selectedZoneIds.remove(zone.id);
+                    }
+                  });
+                },
+                selectedColor: _primaryColor.withValues(alpha: 0.2),
+                checkmarkColor: _primaryColor,
+                labelStyle: TextStyle(
+                  color: isSelected
+                      ? _primaryColor
+                      : Theme.of(context).colorScheme.onSurface,
+                  fontWeight: isSelected ? FontWeight.w600 : FontWeight.normal,
+                ),
+                side: BorderSide(
+                  color: isSelected
+                      ? _primaryColor
+                      : Colors.grey.withValues(alpha: 0.3),
+                ),
+              );
+            }).toList(),
+          ),
+          if (_selectedZoneIds.isNotEmpty) const SizedBox(height: 8),
+          if (_selectedZoneIds.isNotEmpty)
+            Text(
+              'เลือกแล้ว ${_selectedZoneIds.length} โซน',
+              style: TextStyle(
+                fontSize: 12,
+                color: _primaryColor,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+        ],
       ),
     );
   }

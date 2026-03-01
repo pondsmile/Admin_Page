@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import '../../constants/app_constants.dart';
 import '../../services/supabase_service.dart';
 import '../../services/pagination_service.dart';
+import '../../services/zone_service.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../../widgets/pagination_widget.dart';
 import 'store_detail_screen.dart';
 import 'store_edit_screen.dart';
@@ -21,6 +23,7 @@ class _StoresScreenState extends State<StoresScreen> {
   bool _isLoading = true;
   String _selectedOpenStatus = 'open';
   String _searchQuery = '';
+  String? _selectedZoneId; // null = All Zones for Super Admin
 
   // Pagination variables
   int _currentPage = 1;
@@ -33,6 +36,25 @@ class _StoresScreenState extends State<StoresScreen> {
   void initState() {
     super.initState();
     _loadStores();
+
+    // Listen to zone changes
+    ZoneService.selectedZoneNotifier.addListener(_onZoneChanged);
+  }
+
+  void _onZoneChanged() async {
+    final prefs = await SharedPreferences.getInstance();
+    _selectedZoneId = prefs.getString('selected_zone_id');
+
+    setState(() {
+      _currentPage = 1; // Reset to first page when zone changes
+    });
+    _loadStores();
+  }
+
+  @override
+  void dispose() {
+    ZoneService.selectedZoneNotifier.removeListener(_onZoneChanged);
+    super.dispose();
   }
 
   Future<void> _loadStores() async {
@@ -41,7 +63,28 @@ class _StoresScreenState extends State<StoresScreen> {
         _isLoading = true;
       });
 
-      final stores = await _supabaseService.getStores();
+      final prefs = await SharedPreferences.getInstance();
+      final zoneService = ZoneService();
+      final isSuperAdmin = await zoneService.isSuperAdmin();
+
+      if (isSuperAdmin) {
+        _selectedZoneId = prefs.getString('selected_zone_id');
+      } else {
+        final adminZones = await zoneService.getAdminZones();
+        if (adminZones.isNotEmpty) {
+          final savedZoneId = prefs.getString('selected_zone_id');
+          final isValidZone = adminZones.any((z) => z.id == savedZoneId);
+
+          if (isValidZone && savedZoneId != null) {
+            _selectedZoneId = savedZoneId;
+          } else {
+            _selectedZoneId = adminZones.first.id;
+            await prefs.setString('selected_zone_id', _selectedZoneId!);
+          }
+        }
+      }
+
+      final stores = await _supabaseService.getStores(zoneId: _selectedZoneId);
       final totalCount = await _supabaseService.getStoresCount();
 
       setState(() {
@@ -233,6 +276,10 @@ class _StoresScreenState extends State<StoresScreen> {
         ),
         Row(
           children: [
+            // Zone Selector
+            // Zone Selector Removed
+            const SizedBox(width: 12),
+            const SizedBox(width: 12),
             IconButton(
               onPressed: _loadStores,
               icon: Icon(Icons.refresh_rounded, color: _primaryColor),

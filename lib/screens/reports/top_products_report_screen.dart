@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:fl_chart/fl_chart.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../../constants/app_constants.dart';
 import '../../services/supabase_service.dart';
+import '../../services/zone_service.dart';
 import '../../widgets/pagination_widget.dart';
 
 class TopProductsReportScreen extends StatefulWidget {
@@ -24,11 +26,25 @@ class _TopProductsReportScreenState extends State<TopProductsReportScreen> {
   int _totalItems = 0;
   int _totalPages = 0;
   String _selectedDate = DateTime.now().toIso8601String().split('T')[0];
+  String? _selectedZoneId;
 
   @override
   void initState() {
     super.initState();
     _loadTopProductsData();
+    ZoneService.selectedZoneNotifier.addListener(_onZoneChanged);
+  }
+
+  void _onZoneChanged() async {
+    final prefs = await SharedPreferences.getInstance();
+    _selectedZoneId = prefs.getString('selected_zone_id');
+    _loadTopProductsData();
+  }
+
+  @override
+  void dispose() {
+    ZoneService.selectedZoneNotifier.removeListener(_onZoneChanged);
+    super.dispose();
   }
 
   Future<void> _loadTopProductsData() async {
@@ -37,9 +53,13 @@ class _TopProductsReportScreenState extends State<TopProductsReportScreen> {
         _isLoading = true;
       });
 
-      // ดึงข้อมูลทั้งหมดมาเก็บไว้
+      // อ่านโซนที่เลือกจาก sidebar
+      final prefs = await SharedPreferences.getInstance();
+      _selectedZoneId = prefs.getString('selected_zone_id');
+
       final result = await _supabaseService.getTopProductsReport(
         date: _selectedDate,
+        zoneId: _selectedZoneId,
       );
 
       setState(() {

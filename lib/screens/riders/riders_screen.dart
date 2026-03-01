@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import '../../constants/app_constants.dart';
 import '../../services/supabase_service.dart';
 import '../../services/pagination_service.dart';
+import '../../services/zone_service.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../../widgets/pagination_widget.dart';
 import 'available_riders_screen.dart';
 import 'current_rider_assignments_screen.dart';
@@ -24,6 +26,7 @@ class _RidersScreenState extends State<RidersScreen> {
   String _selectedStatus = 'all';
   String _selectedVerification = 'all';
   String _searchQuery = '';
+  String? _selectedZoneId; // null = All Zones for Super Admin
 
   // Pagination variables
   int _currentPage = 1;
@@ -36,6 +39,25 @@ class _RidersScreenState extends State<RidersScreen> {
   void initState() {
     super.initState();
     _loadRiders();
+
+    // Listen to zone changes
+    ZoneService.selectedZoneNotifier.addListener(_onZoneChanged);
+  }
+
+  void _onZoneChanged() async {
+    final prefs = await SharedPreferences.getInstance();
+    _selectedZoneId = prefs.getString('selected_zone_id');
+
+    setState(() {
+      _currentPage = 1; // Reset to first page when zone changes
+    });
+    _loadRiders();
+  }
+
+  @override
+  void dispose() {
+    ZoneService.selectedZoneNotifier.removeListener(_onZoneChanged);
+    super.dispose();
   }
 
   Future<void> _loadRiders() async {
@@ -44,7 +66,28 @@ class _RidersScreenState extends State<RidersScreen> {
         _isLoading = true;
       });
 
-      final riders = await _supabaseService.getRiders();
+      final prefs = await SharedPreferences.getInstance();
+      final zoneService = ZoneService();
+      final isSuperAdmin = await zoneService.isSuperAdmin();
+
+      if (isSuperAdmin) {
+        _selectedZoneId = prefs.getString('selected_zone_id');
+      } else {
+        final adminZones = await zoneService.getAdminZones();
+        if (adminZones.isNotEmpty) {
+          final savedZoneId = prefs.getString('selected_zone_id');
+          final isValidZone = adminZones.any((z) => z.id == savedZoneId);
+
+          if (isValidZone && savedZoneId != null) {
+            _selectedZoneId = savedZoneId;
+          } else {
+            _selectedZoneId = adminZones.first.id;
+            await prefs.setString('selected_zone_id', _selectedZoneId!);
+          }
+        }
+      }
+
+      final riders = await _supabaseService.getRiders(zoneId: _selectedZoneId);
       final totalCount = await _supabaseService.getRidersCount();
 
       setState(() {
@@ -259,6 +302,10 @@ class _RidersScreenState extends State<RidersScreen> {
         ),
         Row(
           children: [
+            // Zone Selector
+            // Zone Selector Removed
+            const SizedBox(width: 12),
+            const SizedBox(width: 12),
             IconButton(
               onPressed: _loadRiders,
               icon: Icon(Icons.refresh_rounded, color: _primaryColor),

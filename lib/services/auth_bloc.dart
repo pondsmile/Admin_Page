@@ -1,6 +1,7 @@
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:equatable/equatable.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:developer' as developer;
 import 'supabase_service.dart';
 import 'session_manager.dart';
@@ -169,6 +170,10 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
 
       // Clear login date
       await _sessionManager.clearLoginDate();
+
+      // Clear zone selection from SharedPreferences
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove('selected_zone_id');
 
       // รอสักครู่เพื่อให้ Supabase จัดการ session เรียบร้อย
       await Future.delayed(const Duration(milliseconds: 200));

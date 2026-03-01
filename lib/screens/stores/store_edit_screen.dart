@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:image_picker/image_picker.dart';
 import '../../constants/app_constants.dart';
 import '../../services/supabase_service.dart';
+import '../../services/zone_service.dart';
 
 class StoreEditScreen extends StatefulWidget {
   final Map<String, dynamic> store;
@@ -42,6 +43,8 @@ class _StoreEditScreenState extends State<StoreEditScreen> {
   bool _isUploadingLogo = false;
   bool _isUploadingBanner = false;
   bool _isLoadingCategories = false;
+  bool _isSuperAdmin = false;
+  bool _isLoadingZones = false;
 
   // Image URLs
   String? _logoUrl;
@@ -50,10 +53,15 @@ class _StoreEditScreenState extends State<StoreEditScreen> {
   // Store Categories
   List<Map<String, dynamic>> _storeCategories = [];
 
+  // Zones
+  List<Zone> _zones = [];
+  String? _selectedZoneId;
+
   @override
   void initState() {
     super.initState();
     _initializeControllers();
+    _checkSuperAdmin();
     _loadStoreData();
     _loadStoreCategories();
   }
@@ -111,6 +119,39 @@ class _StoreEditScreenState extends State<StoreEditScreen> {
     // Load image URLs
     _logoUrl = store['logo_url'];
     _bannerUrl = store['banner_url'];
+
+    // Load zone ID
+    _selectedZoneId = store['zone_id'];
+  }
+
+  Future<void> _checkSuperAdmin() async {
+    final isSuperAdmin = await ZoneService().isSuperAdmin();
+    setState(() {
+      _isSuperAdmin = isSuperAdmin;
+    });
+
+    if (isSuperAdmin) {
+      _loadZones();
+    }
+  }
+
+  Future<void> _loadZones() async {
+    setState(() {
+      _isLoadingZones = true;
+    });
+
+    try {
+      final zones = await ZoneService().getAllZones();
+      setState(() {
+        _zones = zones;
+        _isLoadingZones = false;
+      });
+    } catch (e) {
+      print('Error loading zones: $e');
+      setState(() {
+        _isLoadingZones = false;
+      });
+    }
   }
 
   Future<void> _loadStoreCategories() async {
@@ -165,6 +206,10 @@ class _StoreEditScreenState extends State<StoreEditScreen> {
         'store_type_id': _selectedCategoryId,
         'updated_at': DateTime.now().toIso8601String(),
       };
+
+      if (_isSuperAdmin && _selectedZoneId != null) {
+        updates['zone_id'] = _selectedZoneId;
+      }
 
       await _supabaseService.updateStoreStatus(widget.store['id'], updates);
 
@@ -797,6 +842,63 @@ class _StoreEditScreenState extends State<StoreEditScreen> {
               return null;
             },
           ),
+
+          if (_isSuperAdmin) ...[
+            const SizedBox(height: 16),
+            _isLoadingZones
+                ? const Center(child: CircularProgressIndicator())
+                : DropdownButtonFormField<String>(
+                    value: _zones.any((z) => z.id == _selectedZoneId)
+                        ? _selectedZoneId
+                        : null,
+                    decoration: InputDecoration(
+                      labelText: 'โซน',
+                      labelStyle: TextStyle(
+                        color: Theme.of(context).colorScheme.onSurface,
+                      ),
+                      prefixIcon: Icon(
+                        Icons.location_on_rounded,
+                        color: _primaryColor,
+                      ),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: BorderSide(
+                          color: Theme.of(context).colorScheme.outline,
+                        ),
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: BorderSide(color: _primaryColor, width: 2),
+                      ),
+                      filled: true,
+                      fillColor: Theme.of(context).colorScheme.surface,
+                    ),
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.onSurface,
+                    ),
+                    dropdownColor: Theme.of(context).colorScheme.surface,
+                    items: _zones.map((zone) {
+                      return DropdownMenuItem<String>(
+                        value: zone.id,
+                        child: Text(
+                          zone.name,
+                          style: TextStyle(
+                            color: Theme.of(context).colorScheme.onSurface,
+                          ),
+                        ),
+                      );
+                    }).toList(),
+                    onChanged: (value) {
+                      setState(() {
+                        _selectedZoneId = value;
+                      });
+                    },
+                  ),
+          ],
+
           const SizedBox(height: 16),
 
           // Description

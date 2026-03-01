@@ -29,6 +29,7 @@ class AppRoutes {
   static const String riderEdit = '/riders/edit';
   static const String riderCreate = '/riders/create';
   static const String riderLocations = '/riders/locations';
+  static const String riderZoneManagement = '/riders/zone-management';
 
   // User Routes
   static const String userDetail = '/users/detail';
@@ -47,7 +48,12 @@ class AppRoutes {
 
   // Admin Routes
   static const String addAdmin = '/admin/add';
+  static const String adminManagement = '/admin/management';
   static const String adminList = '/admin/list';
+
+  // Zone Routes
+  static const String zoneManagement = '/zones';
+  static const String zoneForm = '/zones/form';
 
   // Delivery Fee Routes
   static const String deliveryFees = '/delivery-fees';

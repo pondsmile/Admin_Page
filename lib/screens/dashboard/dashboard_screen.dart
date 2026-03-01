@@ -1,11 +1,13 @@
 import 'dart:async';
 
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/material.dart';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:go_router/go_router.dart';
 import '../../constants/routes.dart';
 import '../../services/supabase_service.dart';
 import '../../services/excel_export_service.dart';
+import '../../services/zone_service.dart';
 import '../orders/today_orders_screen.dart';
 
 class DashboardScreen extends StatefulWidget {
@@ -29,11 +31,30 @@ class _DashboardScreenState extends State<DashboardScreen> {
     'topProducts': [],
   };
   bool _isLoading = true;
+  String? _selectedZoneId;
 
   @override
   void initState() {
     super.initState();
     _loadDashboardData();
+
+    // Listen to zone changes
+    ZoneService.selectedZoneNotifier.addListener(_onZoneChanged);
+  }
+
+  void _onZoneChanged() async {
+    // Read the new zone from SharedPreferences before reloading
+    final prefs = await SharedPreferences.getInstance();
+    _selectedZoneId = prefs.getString('selected_zone_id');
+
+    // Reload data with the new zone
+    _loadDashboardData();
+  }
+
+  @override
+  void dispose() {
+    ZoneService.selectedZoneNotifier.removeListener(_onZoneChanged);
+    super.dispose();
   }
 
   Future<void> _loadDashboardData({String? period}) async {
@@ -42,8 +63,53 @@ class _DashboardScreenState extends State<DashboardScreen> {
         _isLoading = true;
       });
 
+      final prefs = await SharedPreferences.getInstance();
+      final zoneService = ZoneService();
+      final isSuperAdmin = await zoneService.isSuperAdmin();
+
+      print('=== DASHBOARD ZONE DEBUG ===');
+      print('isSuperAdmin: $isSuperAdmin');
+      print('SharedPreferences zone: ${prefs.getString('selected_zone_id')}');
+
+      if (isSuperAdmin) {
+        // Super Admin: can use any zone or null (all zones)
+        _selectedZoneId = prefs.getString('selected_zone_id');
+        print('Super Admin - using zone from prefs: $_selectedZoneId');
+      } else {
+        // Regular Admin: ALWAYS use assigned zone, ignore SharedPreferences if invalid
+        final adminZones = await zoneService.getAdminZones();
+        print('Regular Admin - fetched adminZones count: ${adminZones.length}');
+        for (var z in adminZones) {
+          print('  - Zone: ${z.id} (${z.name})');
+        }
+
+        if (adminZones.isNotEmpty) {
+          // Check if saved zone is one of admin's assigned zones
+          final savedZoneId = prefs.getString('selected_zone_id');
+          final isValidZone = adminZones.any((z) => z.id == savedZoneId);
+          print('savedZoneId: $savedZoneId, isValidZone: $isValidZone');
+
+          if (isValidZone && savedZoneId != null) {
+            _selectedZoneId = savedZoneId;
+          } else {
+            // Use first assigned zone and save it
+            _selectedZoneId = adminZones.first.id;
+            await prefs.setString('selected_zone_id', _selectedZoneId!);
+            print('Set new zone to: $_selectedZoneId');
+          }
+        } else {
+          // No zones assigned - this shouldn't happen for regular admin
+          _selectedZoneId = null;
+          print('WARNING: No zones assigned to regular admin!');
+        }
+      }
+
+      print('FINAL _selectedZoneId: $_selectedZoneId');
+      print('=== END ZONE DEBUG ===');
+
       final dashboardData = await _supabaseService.getDashboardStats(
         period: period,
+        zoneId: _selectedZoneId,
       );
 
       //  print('Dashboard Yearly Sales: ${dashboardData['yearlySales']}');
@@ -132,6 +198,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         ),
         Row(
           children: [
+            const SizedBox(width: 8),
             InkWell(
               onTap: () => _showExportDialog(),
               borderRadius: BorderRadius.circular(8),
@@ -2194,11 +2261,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
         endDate = selectedDate;
       }
 
-      // ดึงข้อมูลตามช่วงเวลาที่เลือก
+      // ดึงข้อมูลตามช่วงเวลาที่เลือก (กรองตามโซนที่เลือก)
       final dashboardData = await _supabaseService.getDashboardStats(
         period: period,
         startDate: startDate,
         endDate: endDate,
+        zoneId: _selectedZoneId, // ส่งโซนที่เลือกไปด้วย
       );
 
       // แปลงเกณฑ์ชำระเงินเป็น double
@@ -2262,11 +2330,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
         endDate = DateTime.tryParse(selectedWeek['week_end']?.toString() ?? '');
       }
 
-      // ดึงข้อมูลตามช่วงเวลาที่เลือก
+      // ดึงข้อมูลตามช่วงเวลาที่เลือก (กรองตามโซนที่เลือก)
       final dashboardData = await _supabaseService.getDashboardStats(
         period: period,
         startDate: startDate,
         endDate: endDate,
+        zoneId: _selectedZoneId, // ส่งโซนที่เลือกไปด้วย
       );
 
       // แปลงเกณฑ์ชำระเงินเป็น double
@@ -2337,11 +2406,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
         );
       }
 
-      // ดึงข้อมูลตามช่วงเวลาที่เลือก
+      // ดึงข้อมูลตามช่วงเวลาที่เลือก (กรองตามโซนที่เลือก)
       final dashboardData = await _supabaseService.getDashboardStats(
         period: period,
         startDate: startDate,
         endDate: endDate,
+        zoneId: _selectedZoneId, // ส่งโซนที่เลือกไปด้วย
       );
 
       // แปลงเกณฑ์ชำระเงินเป็น double
